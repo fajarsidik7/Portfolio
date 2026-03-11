@@ -1,0 +1,2343 @@
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Proyek Web Residence - Fajar Sidik</title>
+    <link rel="stylesheet" href="style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600;700&display=swap" rel="stylesheet">
+</head>
+
+<body>
+    <!-- Navbar -->
+    <nav class="navbar">
+        <div class="logo">FajarSidik</div>
+        <div class="burger">
+            <div></div>
+            <div></div>
+            <div></div>
+        </div>
+        <ul class="nav-links">
+            <li><a href="../../index.html#about">Tentang Saya</a></li>
+            <li><a href="../../index.html#projects">Proyek</a></li>
+            <li><a href="../../index.html#skills">Skill</a></li>
+            <li><a href="../../index.html#contact">Kontak</a></li>
+        </ul>
+    </nav>
+
+    <!-- Project Detail Section -->
+    <section class="project-detail">
+
+        <h1>Proyek Web Residence</h1>
+        <p>Menggunakan Laravel, web ini terkait pemesanan rumah yang lumayan kompleks. Terdapat fitur booking, refund,
+            potongan/diskon sewa, manajemen
+            rumah, dan payment gateway.</p>
+            <img src="foto/fotoAwal.png" alt="Proyek Web Residence">
+        <div class="horizontal-scroll" id="beda">
+            <img src="foto/fotoAwal2.png" alt="Proyek Web Residence">
+            <img src="foto/fotoAwal3.png" alt="Proyek Web Residence">
+            <img src="foto/fotoAwal4.png" alt="Proyek Web Residence">
+            <img src="foto/fotoAwal5.png" alt="Proyek Web Residence">
+            <img src="foto/fotoAwal6.png" alt="Proyek Web Residence">
+        </div>
+        <br><br>
+        <p>Langsung saja ke point-point utama fitur pada web ini.</p><br><br>
+
+        <h3>Fitur Pemesanan Rumah</h3><br><br>
+
+        <p>Controller nya sebagai berikut => PemesananCustomerController.php :</p>
+
+        <div class="code-wrapper">
+
+            <button class="copy-btn">📋</button>
+
+            <textarea class="raw-code" hidden>
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\FasilitasModel;
+use App\Models\JenisBedModel;
+use App\Models\PemesananCustomerModel;
+use App\Models\PotonganPenyewaanModel;
+use App\Models\TipeKamarModel;
+use App\Models\TipeModel;
+use App\Models\User;
+use App\Models\WaktuCekInOutModel;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log as FacadesLog;
+use Log;
+
+
+class PemesananCustomerController extends Controller
+{
+    public function index()
+    {
+        // Ambil semua tipe kamar beserta relasi tipe dan fasilitas
+        $tipe_kamar_s = TipeKamarModel::with([
+            'tipe',
+            'detailFasilitas.fasilitas',
+            'detailJenisBed.jenisBed'
+        ])->get();
+
+
+        return view('pemesanan_customer.index', compact('tipe_kamar_s'));
+    }
+
+
+
+    public function detail_tipe_kamar($id)
+    {
+        // 🔹 Ambil data user login
+        $user = Auth::user();
+
+        // Ambil semua tipe kamar beserta relasi tipe dan fasilitas
+        $tipe_kamar_s = TipeKamarModel::with([
+            'tipe',
+            'detailFasilitas.fasilitas',
+            'detailJenisBed.jenisBed'
+        ])->findOrFail($id);
+
+        // Ambil data cek in/out yang status aktif
+        $waktu_cek = WaktuCekInOutModel::where('status', 'aktif')->first();
+
+        // 🔹 Ambil potongan penyewaan aktif (antara & lebih_dari)
+        $potongan_penyewaan = PotonganPenyewaanModel::where('status', 'aktif')
+            ->whereIn('tipe', ['antara', 'lebih_dari'])
+            ->get()
+            ->keyBy('tipe');
+
+        // Hitung berapa kamar sedang ditempati (diterima + expired = tidak)
+        $occupiedCount = PemesananCustomerModel::where('id_tipe_kamar', $tipe_kamar_s->id)
+            ->where('status', 'diterima')
+            ->where('expired', 'tidak')
+            ->count();
+
+        // Total unit tersisa
+        $availableUnits = $tipe_kamar_s->total_unit - $occupiedCount;
+
+        // 🔹 Ambil semua user yang role-nya 'customer'
+        $customers = User::where('role', 'customer')->get(['id', 'name', 'email', 'no_wa']);
+
+        if (in_array($user->role, ['admin', 'superadmin'])) {
+            return view('pemesanan_customer.detail_tipe_kamar_admin', compact('tipe_kamar_s', 'waktu_cek', 'availableUnits', 'customers', 'potongan_penyewaan'));
+        } else {
+            return view('pemesanan_customer.detail_tipe_kamar', compact('tipe_kamar_s', 'waktu_cek', 'availableUnits', 'potongan_penyewaan'));
+        }
+    }
+
+    public function store(Request $request)
+    {
+        // Ambil data waktu check in/out yang aktif
+        $waktu_cek = \App\Models\WaktuCekInOutModel::where('status', 'aktif')->first();
+
+        // 🔹 Ambil data user login
+        $user = Auth::user();
+
+        // 🔹 Logika isi kolom 'oleh_admin'
+        // if ($user->role === 'customer') {
+        //     $oleh_admin = 'Customer Sendiri';
+        // } elseif (in_array($user->role, ['admin', 'superadmin'])) {
+        //     $oleh_admin = 'Admin ' . $user->name;
+        // } else {
+        //     $oleh_admin = 'Sistem'; // fallback jika ada role lain tak terduga
+        // }
+        if ($user->role == 'customer') {
+            $oleh_admin = 'Customer Sendiri';
+        } elseif ($user->role == 'admin') {
+            $oleh_admin = 'Admin ' . $user->name;
+        } elseif ($user->role == 'superadmin') {
+            $oleh_admin = 'Super Admin ' . $user->name;
+        } else {
+            $oleh_admin = 'Sistem'; // fallback jika ada role lain tak terduga
+        }
+
+        // dd($request->has('bayar_cash'));
+
+        if ($request->has('bayar_cash')) {
+            $snapToken = NULL;
+        } else {
+
+            // kasih logic room booking code,, jadi kasih if,, apabila sudah ada,, maka ubah lagi!!! karena ga boleh samaa!! jadi cek dlu sebelum nantinya di create di bawah!!!
+            $roomBookingCode = PemesananCustomerModel::generateRoomBookingCode();
+
+            $transaksi = PemesananCustomerModel::create([
+                // tambah disini room booking code nya
+                'room_booking_code' => $roomBookingCode,
+                'sudah_bayar' => $request->sudah_bayar,
+                'metode_pembayaran' => $request->has('bayar_cash') ? 'cash' : NULL,
+                'id_user'     => Auth::user()->id,
+                'id_tipe_kamar' => $request->id_tipe_kamar,
+                'id_detail_jenis_bed_tipe_kamar' => $request->id_detail_jenis_bed_tipe_kamar,
+                'id_waktu_cek_in_out' =>  $waktu_cek->id ?? abort(400, 'Data waktu cek in/out tidak ditemukan'),
+
+                // Logika untuk name, email, phone
+                'name'  => $request->has('untuk_diri_sendiri') ? null : $request->name,
+                'email' => $request->has('untuk_diri_sendiri') ? null : $request->email,
+                'phone' => $request->has('untuk_diri_sendiri') ? null : $request->phone,
+
+                'mulai' => $request->mulai,
+                'berakhir' => $request->berakhir,
+                'total_hari' => $request->total_hari,
+                'total_harga' => $request->total_harga,
+                'status' => 'menunggu',   // otomatis isi dengan "menunggu"
+                'expired' => 'tidak',     // otomatis isi dengan "tidak"
+
+                'oleh_admin' => $oleh_admin,
+            ]);
+            // Set your Merchant Server Key
+            \Midtrans\Config::$serverKey = config('midtrans.serverKey');
+            // Set to Development/Sandbox Environment (default). Set to true for Production Environment (accept real transaction).
+            \Midtrans\Config::$isProduction = false;
+            // Set sanitization on (default)
+            \Midtrans\Config::$isSanitized = true;
+            // Set 3DS transaction for credit card to true
+            \Midtrans\Config::$is3ds = true;
+
+            $params = array(
+                'transaction_details' => array(
+                    'order_id' => rand(),
+                    'gross_amount' => $request->total_harga,
+                    // $request->total_harga
+                ),
+                'customer_details' => array(
+                    'first_name' => $user->name,
+                    'email' => $user->email,
+                ),
+
+            );
+
+            $snapToken = \Midtrans\Snap::getSnapToken($params);
+
+            $transaksi->snap_token = $snapToken;
+            $transaksi->save();
+            return redirect()->route('pemesanan.checkout', $transaksi->id);
+        }
+
+        // kasih logic room booking code,, jadi kasih if,, apabila sudah ada,, maka ubah lagi!!! karena ga boleh samaa!! jadi cek dlu sebelum nantinya di create di bawah!!!
+        $roomBookingCode = PemesananCustomerModel::generateRoomBookingCode();
+
+        PemesananCustomerModel::create([
+            // tambah disini room booking code nya
+            'room_booking_code' => $roomBookingCode,
+            'sudah_bayar' => $request->sudah_bayar,
+            'snap_token' => $snapToken,
+            'metode_pembayaran' => $request->has('bayar_cash') ? 'cash' : NULL,
+            'id_user'     => Auth::user()->id,
+            'id_tipe_kamar' => $request->id_tipe_kamar,
+            'id_detail_jenis_bed_tipe_kamar' => $request->id_detail_jenis_bed_tipe_kamar,
+            'id_waktu_cek_in_out' =>  $waktu_cek->id ?? abort(400, 'Data waktu cek in/out tidak ditemukan'),
+
+            // Logika untuk name, email, phone
+            'name'  => $request->has('untuk_diri_sendiri') ? null : $request->name,
+            'email' => $request->has('untuk_diri_sendiri') ? null : $request->email,
+            'phone' => $request->has('untuk_diri_sendiri') ? null : $request->phone,
+
+            'mulai' => $request->mulai,
+            'berakhir' => $request->berakhir,
+            'total_hari' => $request->total_hari,
+            'total_harga' => $request->total_harga,
+            'status' => 'menunggu',   // otomatis isi dengan "menunggu"
+            'expired' => 'tidak',     // otomatis isi dengan "tidak"
+
+            'oleh_admin' => $oleh_admin,
+        ]);
+
+        if ($request->has('bayar_cash')) {
+            return redirect()
+                ->route('pemesanan_customer.index')
+                ->with('success', 'Pemesanan berhasil disimpan. Segera Bayar Cash Secepatnya Ke Resepsionis Untuk Mendapatkan Rumah Anda.');
+        } else {
+            return redirect()
+                ->route('pemesanan_customer.index')
+                ->with('success', 'Pemesanan berhasil disimpan.');
+        }
+    }
+
+    public function store_admin(Request $request)
+    {
+        // Ambil data waktu check in/out yang aktif
+        $waktu_cek = \App\Models\WaktuCekInOutModel::where('status', 'aktif')->first();
+
+        // 🔹 Ambil data user login (admin yang input)
+        $user = Auth::user();
+
+        // 🔹 Logika isi kolom 'oleh_admin'
+        if ($user->role == 'customer') {
+            $oleh_admin = 'Customer Sendiri';
+        }
+        if ($user->role == 'admin') {
+            $oleh_admin = 'Admin ' . $user->name;
+        }
+        if ($user->role == 'superadmin') {
+            $oleh_admin = 'Super Admin ' . $user->name;
+        } else {
+            $oleh_admin = 'Sistem'; // fallback jika ada role lain tak terduga
+        }
+
+        // 🔹 Ambil data user berdasarkan email customer yang dipilih (dropdown)
+        $selectedUser = \App\Models\User::where('email', $request->email_customer)->first();
+
+        if (!$selectedUser) {
+            return back()->withErrors(['email_customer_terdaftar' => 'Customer dengan email tersebut tidak ditemukan.']);
+        }
+
+        // 🔹 Cek apakah mode "untuk diri sendiri" aktif
+        $isUntukDiriSendiri = $request->boolean('untuk_diri_sendiri');
+
+        if ($request->has('bayar_cash')) {
+            $snapToken = NULL;
+        } else {
+            $roomBookingCode = PemesananCustomerModel::generateRoomBookingCode();
+
+            $transaksi = PemesananCustomerModel::create([
+                'room_booking_code' => $roomBookingCode,
+                'sudah_bayar' => $request->sudah_bayar,
+                'metode_pembayaran' => $request->has('bayar_cash') ? 'cash' : null,
+
+                // 🔹 id_user = dari email customer yang dipilih
+                'id_user' => $selectedUser->id,
+
+                'id_tipe_kamar' => $request->id_tipe_kamar,
+                'id_detail_jenis_bed_tipe_kamar' => $request->id_detail_jenis_bed_tipe_kamar,
+                'id_waktu_cek_in_out' => $waktu_cek->id ?? abort(400, 'Data waktu cek in/out tidak ditemukan'),
+
+                // 🔹 Logika name/email/phone manual (kalau unceklis)
+                'name'  => $isUntukDiriSendiri ? null : $request->name,
+                'email' => $isUntukDiriSendiri ? null : $request->email,
+                'phone' => $isUntukDiriSendiri ? null : $request->phone,
+
+                'mulai' => $request->mulai,
+                'berakhir' => $request->berakhir,
+                'total_hari' => $request->total_hari,
+                'total_harga' => $request->total_harga,
+                'status' => 'menunggu',
+                'expired' => 'tidak',
+
+                'oleh_admin' => $oleh_admin,
+                'id_user_admin' => $user->id
+            ]);
+            // Set your Merchant Server Key
+            \Midtrans\Config::$serverKey = config('midtrans.serverKey');
+            // Set to Development/Sandbox Environment (default). Set to true for Production Environment (accept real transaction).
+            \Midtrans\Config::$isProduction = false;
+            // Set sanitization on (default)
+            \Midtrans\Config::$isSanitized = true;
+            // Set 3DS transaction for credit card to true
+            \Midtrans\Config::$is3ds = true;
+
+            $params = array(
+                'transaction_details' => array(
+                    'order_id' => rand(),
+                    'gross_amount' => $request->total_harga,
+                    // $request->total_harga
+                ),
+                'customer_details' => array(
+                    'first_name' => $user->name,
+                    'email' => $user->email,
+                ),
+
+            );
+
+            $snapToken = \Midtrans\Snap::getSnapToken($params);
+
+            $transaksi->snap_token = $snapToken;
+            $transaksi->save();
+            return redirect()->route('pemesanan.checkout', $transaksi->id);
+        }
+
+        $roomBookingCode = PemesananCustomerModel::generateRoomBookingCode();
+
+        PemesananCustomerModel::create([
+            'room_booking_code' => $roomBookingCode,
+            'sudah_bayar' => $request->sudah_bayar,
+            'snap_token' => $snapToken,
+            'metode_pembayaran' => $request->has('bayar_cash') ? 'cash' : null,
+
+            // 🔹 id_user = dari email customer yang dipilih
+            'id_user' => $selectedUser->id,
+
+            'id_tipe_kamar' => $request->id_tipe_kamar,
+            'id_detail_jenis_bed_tipe_kamar' => $request->id_detail_jenis_bed_tipe_kamar,
+            'id_waktu_cek_in_out' => $waktu_cek->id ?? abort(400, 'Data waktu cek in/out tidak ditemukan'),
+
+            // 🔹 Logika name/email/phone manual (kalau unceklis)
+            'name'  => $isUntukDiriSendiri ? null : $request->name,
+            'email' => $isUntukDiriSendiri ? null : $request->email,
+            'phone' => $isUntukDiriSendiri ? null : $request->phone,
+
+            'mulai' => $request->mulai,
+            'berakhir' => $request->berakhir,
+            'total_hari' => $request->total_hari,
+            'total_harga' => $request->total_harga,
+            'status' => 'menunggu',
+            'expired' => 'tidak',
+
+            'oleh_admin' => $oleh_admin,
+            'id_user_admin' => $user->id
+        ]);
+
+        if ($request->has('bayar_cash')) {
+            return redirect()
+                ->route('pemesanan_customer.index')
+                ->with('success', 'Pemesanan berhasil disimpan. Segera Bayar Secepatnya Ke Resepsionis Untuk Mendapatkan Rumah Anda.');
+        } else {
+            return redirect()
+                ->route('pemesanan_customer.index')
+                ->with('success', 'Pemesanan berhasil disimpan.');
+        }
+    }
+
+    public function checkout($transaksi)
+    {
+        // $products = config('products');
+        // $product = collect($products)->firstWhere('id', $transaction->product_id);
+
+        $transaksi_ = PemesananCustomerModel::where('id', $transaksi)->first();
+        // dd($transaksi_);
+        $tipe_kamar = TipeKamarModel::where('id', $transaksi_->id_tipe_kamar)->first();
+        $snap_token = $transaksi_->snap_token;
+
+        return view('pemesanan_customer.checkout', compact('transaksi_', 'tipe_kamar', 'snap_token'));
+    }
+
+    public function success($transaction, $payment_type, $biller_code)
+    {
+        // Ambil transaksi berdasarkan ID
+        $transaksi_ = PemesananCustomerModel::where('id', $transaction)->first();
+
+        // Update status dan metode pembayaran
+        $transaksi_->sudah_bayar = 'sudah';
+
+        // Cek jenis pembayaran
+        $paymentType = $payment_type; // Mendapatkan payment_type dari parameter
+
+        // Jika payment_type adalah echannel, tentukan secara spesifik
+        if ($paymentType === 'echannel') {
+            // Cek biller_code dan tentukan metode pembayaran yang lebih spesifik
+            switch ($biller_code) {
+                case '70012':
+                    // Mandiri Virtual Account
+                    $transaksi_->metode_pembayaran = 'Mandiri Virtual Account';
+                    break;
+                case '70013':
+                    // BCA Virtual Account
+                    $transaksi_->metode_pembayaran = 'BCA Virtual Account';
+                    break;
+                case '70014':
+                    // BNI Virtual Account
+                    $transaksi_->metode_pembayaran = 'BNI Virtual Account';
+                    break;
+                case '70015':
+                    // BTN Virtual Account
+                    $transaksi_->metode_pembayaran = 'BTN Virtual Account';
+                    break;
+                case '70016':
+                    // Bank Danamon Virtual Account
+                    $transaksi_->metode_pembayaran = 'Bank Danamon Virtual Account';
+                    break;
+                default:
+                    // Jika tidak dikenali, gunakan 'Echannel' sebagai fallback
+                    $transaksi_->metode_pembayaran = 'Echannel';
+                    break;
+            }
+        }
+        // Cek untuk payment_type 'cstore'
+        elseif ($paymentType === 'cstore') {
+            // Tentukan metode pembayaran yang lebih spesifik untuk 'cstore'
+            if ($biller_code == '71111') {
+                // Misal '71111' adalah untuk Alfamart (atau kode lain yang sesuai)
+                $transaksi_->metode_pembayaran = 'Alfamart';
+            } elseif ($biller_code == '71112') {
+                // Misal '71112' adalah untuk Indomaret
+                $transaksi_->metode_pembayaran = 'Indomaret';
+            } else {
+                // Fallback untuk cstore jika biller_code tidak dikenali
+                $transaksi_->metode_pembayaran = 'Cstore';
+            }
+        }
+        // Cek untuk metode pembayaran lain
+        elseif ($paymentType === 'credit_card') {
+            // Jika pembayaran menggunakan kartu kredit
+            $transaksi_->metode_pembayaran = 'Credit Card';
+        } elseif ($paymentType === 'gopay') {
+            // Jika pembayaran menggunakan Gopay
+            $transaksi_->metode_pembayaran = 'Gopay';
+        } else {
+            // Jika payment_type sudah diketahui selain echannel, simpan langsung
+            $transaksi_->metode_pembayaran = ucfirst($paymentType);
+        }
+        // $transaksi_->metode_pembayaran = $payment_type;
+
+        $transaksi_->save();
+
+        // Tampilkan halaman success
+        return view('pemesanan_customer.success', compact('transaksi_'));
+    }
+
+    // Method untuk menangani log pembayaran
+    public function logPayment(Request $request)
+    {
+        $transaksiId = $request->input('transaksi_id');
+        $paymentType = $request->input('payment_type');
+        $result = $request->input('result');
+
+        // Simpan data ke log
+        FacadesLog::info('Payment Info:', [
+            'Transaksi ID' => $transaksiId,
+            'Payment Type' => $paymentType,
+            'Result' => $result
+        ]);
+
+        return response()->json(['success' => true]);
+    }
+
+
+    // public function ...(...)
+    // {
+    //     ...
+    // }
+    // if ($request->has('bayar_cash')) {
+    //         return redirect()
+    //             ->route('pemesanan_customer.index')
+    //             ->with('success', 'Pemesanan berhasil disimpan. Segera Bayar Cash Secepatnya Ke Resepsionis Untuk Mendapatkan Rumah Anda.');
+    //     } else {
+    //         return redirect()
+    //             ->route('pemesanan_customer.index')
+    //             ->with('success', 'Pemesanan berhasil disimpan.');
+    //     }
+}
+
+    </textarea>
+
+            <pre class="code-block collapsed">
+<code></code>
+    </pre>
+
+            <div class="code-fade"></div>
+
+            <button class="code-toggle-btn">
+                ⌄
+            </button>
+
+        </div>
+
+        <!-- ======================================================= -->
+
+        <p>Model nya sebagai berikut => PemesananCustomerModel.php :</p>
+
+        <div class="code-wrapper">
+
+            <button class="copy-btn">📋</button>
+
+            <textarea class="raw-code" hidden>
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Str;
+
+
+class PemesananCustomerModel extends Model
+{
+    protected $table = 'pemesanan_customer';
+
+    protected $fillable = [
+        'room_booking_code',
+        'sudah_bayar',
+        'snap_token',
+        'metode_pembayaran',
+        'id_user',
+        'id_tipe_kamar',
+        'id_metode_pembayaran',
+        'id_detail_jenis_bed_tipe_kamar',
+        'id_waktu_cek_in_out',
+        'id_potongan_penyewaan',
+        'name',
+        'email',
+        'phone',
+        'mulai',
+        'berakhir',
+        'total_hari',
+        'total_harga',
+        'status',
+        'expired',
+        'oleh_admin',
+        'id_user_admin',
+        'id_refund',
+        'penghasilan_setelah_refund',
+    ];
+
+    // Relasi ke tabel tipe (1 tipe kamar punya 1 tipe)
+    public function user()
+    {
+        return $this->belongsTo(User::class, 'id_user', 'id');
+    }
+    // Relasi ke tabel tipe (1 tipe kamar punya 1 tipe)
+    public function userAdmin()
+    {
+        return $this->belongsTo(User::class, 'id_user_admin', 'id');
+    }
+    // Relasi dengan TipeKamarModel
+    public function tipeKamar()
+    {
+        return $this->belongsTo(TipeKamarModel::class, 'id_tipe_kamar', 'id');
+    }
+
+    // Relasi dengan TipeModel
+    public function tipe()
+    {
+        return $this->belongsTo(TipeModel::class, 'id_tipe', 'id');
+    }
+
+    // Di dalam PemesananCustomerModel
+    public function waktuCekInOut()
+    {
+        return $this->belongsTo(WaktuCekInOutModel::class, 'id_waktu_cek_in_out', 'id');
+    }
+
+    public function potonganPenyewaan()
+    {
+        return $this->belongsTo(PotonganPenyewaanModel::class, 'id_potongan_penyewaan', 'id');
+    }
+    // Di dalam PemesananCustomerModel
+    public function detailJenisBed()
+    {
+        return $this->belongsTo(DetailJenisBedTipeKamarModel::class, 'id_detail_jenis_bed_tipe_kamar', 'id');
+    }
+
+
+    public static function generateRoomBookingCode()
+    {
+        do {
+            $code = 'RB-' . now()->format('Ymd') . '-' . Str::upper(Str::random(4));
+        } while (self::where('room_booking_code', $code)->exists());
+
+        return $code;
+    }
+
+    // Di dalam PemesananCustomerModel
+    public function refunded()
+    {
+        return $this->hasOne(RefundModel::class, 'id_pemesanan_customer', 'id');
+    }
+
+}
+
+
+    </textarea>
+
+            <pre class="code-block collapsed">
+<code></code>
+    </pre>
+
+            <div class="code-fade"></div>
+
+            <button class="code-toggle-btn">
+                ⌄
+            </button>
+
+        </div>
+
+        <p>Routes nya sebagai berikut :</p>
+
+        <div class="code-wrapper">
+
+            <button class="copy-btn">📋</button>
+
+            <textarea class="raw-code" hidden>
+ Route::get('/pemesanan_customer', [PemesananCustomerController::class, 'index'])->name('pemesanan_customer.index');
+    Route::get('/pemesanan_customer/{id}/detail_tipe_kamar', [PemesananCustomerController::class, 'detail_tipe_kamar'])->name('pemesanan_customer.detail_tipe_kamar');
+    Route::post('/pemesanan/store', [PemesananCustomerController::class, 'store'])->name('pemesanan.store');
+    Route::post('/pemesanan/store_admin', [PemesananCustomerController::class, 'store_admin'])->name('pemesanan.store_admin');
+    Route::get('/checkout/{transaksi}', [PemesananCustomerController::class, 'checkout'])->name('pemesanan.checkout');
+    // Route::get('/checkout/success/{transaction}/{payment_type}', [PemesananCustomerController::class, 'success'])->name('checkout-success');
+    Route::get('/checkout/success/{transaction}/{payment_type}/{biller_code}', [PemesananCustomerController::class, 'success'])->name('checkout-success');
+    Route::post('/log-payment', [PemesananCustomerController::class, 'logPayment']);
+    Route::get('/pemesanan_customer/{filename}', function ($filename) {
+        $path = storage_path('app/public/public/pemesanan_customer/' . $filename); // <-- tambahkan public/ lagi
+
+        if (!file_exists($path)) {
+            abort(404, 'Foto Tipe Kamar Tidak ditemukan: ' . $path);
+        }
+
+        return response()->file($path);
+    });
+
+    </textarea>
+
+            <pre class="code-block collapsed">
+<code></code>
+    </pre>
+
+            <div class="code-fade"></div>
+
+            <button class="code-toggle-btn">
+                ⌄
+            </button>
+
+        </div>
+        <p>Berikut tampilan nya :</p>
+        <p>1. Halaman Awal</p>
+        <div class="horizontal-scroll">
+            <img src="foto/tamawal.png" alt="Halaman Awal">
+            <img src="foto/tamawal2.png" alt="Halaman Awal">
+            <img src="foto/tamawal3.png" alt="Halaman Awal">
+        </div><br><br>
+        <p>2. Halaman selanjutnya setelah pilih salah satu kamar</p>
+        <div class="horizontal-scroll">
+
+            <img src="foto/hal2.png" alt="Halaman Kedua">
+            <img src="foto/hal2_2.png" alt="Halaman Kedua">
+            <img src="foto/hal2_3.png" alt="Halaman Kedua">
+        </div><br>
+        <p>Setelah terisi :</p>
+        <div class="horizontal-scroll">
+            <img src="foto/terisi1.png" alt="terisi">
+            <img src="foto/terisi2.png" alt="terisi">
+        </div><br>
+        <p>Setelah berhasil :</p>
+        <div class="horizontal-scroll">
+            <img src="foto/hasil1.png" alt="berhasil">
+            <img src="foto/hasil2.png" alt="berhasil">
+        </div><br><br>
+
+        <p>3. Halaman history pemesanan :</p>
+        <div class="horizontal-scroll">
+            <img src="foto/his1.png" alt="history">
+            <img src="foto/his2.png" alt="history">
+        </div><br><br>
+
+        <h3>Fitur Refund</h3><br><br>
+
+        <p>1. Halaman awal refund terdapat di history pemesanan : </p>
+        <div class="horizontal-scroll">
+            <img src="foto/history.png" alt="history">
+        </div><br><br>
+        <p>2. Halaman refund :</p>
+        <div class="horizontal-scroll">
+            <img src="foto/halref.png" alt="refund">
+            <img src="foto/halref2.png" alt="refund">
+        </div><br><br>
+        <p>3. Halaman Refund berhasil diajukan :</p>
+        <div class="horizontal-scroll">
+            <img src="foto/refber.png" alt="berhasilAjukan">
+            <img src="foto/refber2.png" alt="berhasilAjukan">
+        </div>
+        <br><br>
+        <p>4. Halaman refund diterima :</p>
+        <img src="foto/refundDiterima.png" alt="refundDiterima">
+        <br><br>
+        <p>5. Halaman history setelah refund diterima :</p>
+        <img src="foto/hisafterrefund.png" alt="history after refund">
+        <br><br>
+        <p class="bold">Code nya :</p>
+        <p>Model => RefundModel.php :</p>
+        <div class="code-wrapper">
+
+            <button class="copy-btn">📋</button>
+
+            <textarea class="raw-code" hidden>
+ <?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+class RefundModel extends Model
+{
+    protected $table = 'refund';
+
+    protected $fillable = [
+        'alasan',
+        'id_potongan_refund',
+        'id_pemesanan_customer',
+        'total_refund',
+        'status',
+        'foto',
+    ];
+
+    // public function refunded_expired()
+    // {
+    //     return $this->hasOne(PemesananCustomerModel::class, 'id_refund', 'id');
+    // }
+}
+
+
+    </textarea>
+
+            <pre class="code-block collapsed">
+<code></code>
+    </pre>
+
+            <div class="code-fade"></div>
+
+            <button class="code-toggle-btn">
+                ⌄
+            </button>
+
+        </div>
+        <p>View (Inti) => refund->index.blade.php :</p>
+        <div class="code-wrapper">
+
+            <button class="copy-btn">📋</button>
+
+            <script type="text/plain" class="raw-code">
+ {{-- menu/edit --}}
+@extends('layouts.app')
+
+@section('title', 'Refunding Menu')
+
+@section('content')
+    <style>
+        /* Biar dropdown nempel ke tombol di dalam table */
+        .aksi-wrap {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+        }
+
+        /* Dropdown “mengambang” tepat di bawah tombol */
+        .aksi-dropdown {
+            position: absolute !important;
+            top: calc(100% + 6px);
+            right: 0;
+            left: auto;
+            display: none;
+            /* tetap dikontrol toggleDropdown */
+            padding: 10px;
+            min-width: 170px;
+            background: #fff;
+            border: 1px solid rgba(0, 0, 0, .12);
+            border-radius: 10px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, .12);
+            z-index: 9999;
+            /* penting biar gak ketutup tabel */
+        }
+
+        /* Biar select rapih di dalam dropdown */
+        .aksi-select {
+            width: 100%;
+            min-width: 150px;
+        }
+    </style>
+    {{-- testing masuk data --}}
+    {{-- {{ $refund->status }} --}}
+
+    {{-- silahkan buatkan code di bawah ini --}}
+
+    <!-- Success Alert -->
+    @if (session('success'))
+        <div class="alert alert-success">
+            <span style="font-size: 1.2rem; margin-right: 0.5rem;">✅</span>
+            {{ session('success') }}
+        </div>
+    @endif
+
+    <form method="POST" action="{{ route('refund.store', ['id' => $refund->id, 'id_' => $potongan_aktif->id]) }}"
+        enctype="multipart/form-data">
+        @csrf
+
+        <!-- Status -->
+        <div class="mb-3">
+            <label for="total_refund" class="form-label">Room Booking Code</label>
+            <p>{{ $refund->room_booking_code }}</p>
+            {{-- @error('total_refund')
+            <small class="text-danger">{{ $message }}</small>
+        @enderror --}}
+        </div>
+
+        <!-- Total Refund Yang Customer Dapat -->
+        <div class="mb-3">
+            <label for="total_refund" class="form-label">Total yang Sudah Dibayar Sebelumnya</label>
+            <p>Rp. {{ number_format($refund->total_harga, 0, ',', '.') }}</p>
+            {{-- @error('total_refund')
+            <small class="text-danger">{{ $message }}</small>
+        @enderror --}}
+        </div>
+
+        <!-- Status -->
+        <div class="mb-3">
+            <label for="total_refund" class="form-label">Total Persen yang Didapat</label>
+            <p>{{ $potongan_aktif->total_persen }}% -> Alasan Menerima {{ $potongan_aktif->total_persen }}% Refund:
+                {{ $alasan }}</p>
+            {{-- @error('total_refund')
+            <small class="text-danger">{{ $message }}</small>
+        @enderror --}}
+        </div>
+
+        <!-- Total Refund Yang Customer Dapat -->
+        <div class="mb-3">
+            <label for="total_refund" class="form-label">Total Refund yang Akan Diterima</label>
+            <p>Rp. {{ number_format($total_refund, 0, ',', '.') }}</p>
+            <input type="hidden" name="total_refund" value="{{ $total_refund }}">
+
+            {{-- @error('total_refund')
+            <small class="text-danger">{{ $message }}</small>
+        @enderror --}}
+        </div>
+
+        <div class="mb-3">
+            <label for="alasan" class="form-label">Alasan Refund*</label>
+            <textarea name="alasan" id="alasan" class="form-control" rows="6"></textarea>
+            {{-- @error('alasan')
+            <small class="text-danger">{{ $message }}</small>
+            @enderror --}}
+        </div>
+
+        <div class="form-group">
+            <label for="foto" class="form-label">Foto Jika Ada yang Ingin Disampaikan(Opsional)</label>
+
+            <input type="file" name="foto" id="foto" class="form-control" accept="image/*">
+            {{--
+            @error('foto')
+            <small class="text-danger">{{ $message }}</small>
+            @enderror --}}
+        </div>
+
+        <!-- Status -->
+        @if (in_array($user->role, ['admin', 'superadmin']) && !empty($status_refund_update->id))
+        <div class="mb-3">
+            <label for="total_refund" class="form-label">Status</label>
+            <p>{{ $status }}</p>
+            {{-- @error('total_refund')
+            <small class="text-danger">{{ $message }}</small>
+            @enderror --}}
+        </div>
+        <div class="aksi-wrap">
+            <button type="button" class="btn btn-sm btn-warning" id="aksi_status_{{ $status_refund_update->id }}"
+                onclick="toggleDropdown('dropdown_status_{{ $status_refund_update->id }}')">
+                <i class="fa fa-ellipsis-h"></i>
+            </button>
+            <div class="dropdown-menu aksi-dropdown" id="dropdown_status_{{ $status_refund_update->id }}"
+                style="display: none;">
+                <select class="form-control aksi-select" id="status_{{ $status_refund_update->id }}"
+                    onchange="updateStatus('{{ $status_refund_update->id }}', 'status')">
+                    <option value="menunggu" {{ $status_refund_update->status == 'menunggu' ? 'selected' : '' }}>
+                        Menunggu</option>
+                    <option value="diterima" {{ $status_refund_update->status == 'diterima' ? 'selected' : '' }}>
+                        Diterima</option>
+                    <option value="ditolak" {{ $status_refund_update->status == 'ditolak' ? 'selected' : '' }}>
+                        Ditolak</option>
+                </select>
+            </div>
+        </div>
+        @else
+        <div class="mb-3">
+            <label for="total_refund" class="form-label">Status</label>
+            <p>{{ $status }}</p>
+            {{-- @error('total_refund')
+            <small class="text-danger">{{ $message }}</small>
+            @enderror --}}
+        </div>
+        @endif
+        <br><br>
+
+        @if ($refund->expired == 'ya')
+        <button type="button" disabled class="btn btn-secondary">
+            Tidak Bisa Refund!
+        </button>
+
+        <p class="text-danger mt-2">
+            Kedaluwarsa: Sudah ✅ -> Tanggal Berakhir
+        </p><br><br>
+        @else
+        <button type="submit" class="btn btn-warning">Ajukan Refund</button>
+        @endif
+        @if (in_array($user->role, ['admin', 'superadmin']))
+        <a href="{{ route('history_pemesanan_customer_admin.index') }}" class="btn btn-secondary">Kembali</a>
+        @else
+        <a href="{{ route('history_pemesanan_customer.index') }}" class="btn btn-secondary">Kembali</a>
+        @endif
+        </form>
+
+        <script>
+            // Fungsi untuk memperbarui status dan pelunasan
+            function updateStatus(id, field) {
+                var value;
+
+                if (field == 'sudah_bayar') {
+                    value = document.getElementById('sudah_bayar_' + id).value; // Ambil value dari dropdown 'sudah_bayar'
+                }
+
+                if (field == 'status') {
+                    value = document.getElementById('status_' + id).value; // Ambil value dari dropdown 'status'
+                }
+
+                if (!value) {
+                    console.error('Error: Nilai untuk ' + field + ' tidak ditemukan');
+                    return;
+                }
+
+                // Kirim request untuk memperbarui data
+                fetch('/update-refund-status', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content')
+                    },
+                    body: JSON.stringify({
+                        id: id,
+                        field: field,
+                        value: value
+                    })
+                })
+                    .then(response => response.json())
+                    .then(data => {
+                        if (data.success) {
+                            alert('Status berhasil diperbarui!');
+                            location.reload(); // Halaman akan di-refresh otomatis
+                        } else {
+                            alert('Terjadi kesalahan saat memperbarui status.');
+                            location.reload(); // Halaman akan di-refresh otomatis
+                        }
+                    })
+                    .catch(error => {
+                        alert('Error: ' + error);
+                    });
+            }
+
+            // Fungsi untuk membuka atau menutup dropdown
+            function toggleDropdown(dropdownId) {
+                var dropdown = document.getElementById(dropdownId);
+                dropdown.style.display = (dropdown.style.display === 'block') ? 'none' : 'block';
+            }
+            @endsection
+        </script>
+
+
+            </script>
+            <pre class="code-block collapsed">
+<code></code>
+    </pre>
+
+            <div class="code-fade"></div>
+
+            <button class="code-toggle-btn">
+                ⌄
+            </button>
+
+        </div>
+        <p>Controller => RefundController.php :</p>
+        <div class="code-wrapper">
+
+            <button class="copy-btn">📋</button>
+
+            <textarea class="raw-code" hidden>
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\FasilitasModel;
+use App\Models\PemesananCustomerModel;
+use App\Models\PotonganRefundModel;
+use App\Models\RefundModel;
+use App\Models\TipeKamarModel;
+use App\Models\TipeModel;
+use App\Models\User;
+use App\Models\WaktuCekInOutModel;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log as FacadesLog;
+use Log;
+
+
+class RefundController extends Controller
+{
+    public function index($id)
+    {
+        // 🔹 Ambil data user login
+        $user = Auth::user();
+
+        $refund = PemesananCustomerModel::findOrFail($id);
+
+        $cek_index2 = RefundModel::where('id_pemesanan_customer', $refund->id)->count();
+        if ($cek_index2 == 1) {
+            return redirect()->route('refund_.index', $refund->id);
+        }
+
+        if ($refund->status == 'diterima') {
+            $sudah_masuk_kamar = 'sudah';
+            $alasan = "Sudah Menerima Kunci Kamar";
+        } elseif ($refund->status == 'menunggu') {
+            $sudah_masuk_kamar = 'belum';
+            $alasan = "Belum Menerima Kunci Kamar";
+        }
+
+        $potongan_aktif = PotonganRefundModel::where('status', 'aktif')
+            ->where('sudah_masuk_kamar', $sudah_masuk_kamar)
+            ->first();
+
+        $total_refund = $refund->total_harga / 100 * $potongan_aktif->total_persen;
+
+        $cek = RefundModel::where('id_pemesanan_customer', $refund->id)->count();
+        if ($cek == 1) {
+            $status_refund = RefundModel::where('id_pemesanan_customer', $refund->id)->first();
+            $status = ucwords($status_refund->status);
+        } else {
+            $status = "Belum Diajukan";
+        }
+
+        $status_refund_update = RefundModel::where('id_pemesanan_customer', $refund->id)->first();
+
+
+        // $total_refund =
+        return view('refund.index', compact('user', 'status_refund_update', 'refund', 'total_refund', 'status', 'potongan_aktif', 'alasan'));
+    }
+
+
+    public function index2($id)
+    {
+        // 🔹 Ambil data user login
+        $user = Auth::user();
+
+        $refund = PemesananCustomerModel::findOrFail($id);
+
+        $refund_detail = RefundModel::where('id_pemesanan_customer', $id)->first();
+
+        if ($refund->status == 'diterima') {
+            $sudah_masuk_kamar = 'sudah';
+            $alasan = "Sudah Menerima Kunci Kamar";
+        } elseif ($refund->status == 'menunggu') {
+            $sudah_masuk_kamar = 'belum';
+            $alasan = "Belum Menerima Kunci Kamar";
+        }
+
+
+        $potongan_aktif = PotonganRefundModel::where('status', 'aktif')
+            ->where('sudah_masuk_kamar', $sudah_masuk_kamar)
+            ->first();
+
+
+        return view('refund.index2', compact('user', 'refund', 'refund_detail', 'potongan_aktif', 'alasan'));
+    }
+
+    public function store(Request $request, $id, $id_)
+    {
+
+
+        $request->validate([
+            'alasan' => 'required|string', // Validasi input
+            'foto' => 'nullable|image|mimes:jpeg,png,jpg,gif,svg,webp|max:20048',
+        ]);
+
+        if ($request->hasFile('foto')) {
+            // Kalau ada upload
+            $fotoPath = time() . '.' . $request->foto->extension();
+            $request->foto->storeAs('public/refund', $fotoPath);
+        } else {
+            // Kalau tidak ada upload (opsional)
+            $fotoPath = 'empty.png'; // atau 'default.jpg'
+        }
+
+        $refund = RefundModel::create([
+            'alasan' => $request->alasan,
+            'id_potongan_refund' => $id_,
+            'id_pemesanan_customer' => $id,
+            'total_refund' => $request->total_refund,
+            'status' => 'menunggu',
+            'foto' => $fotoPath,
+        ]);
+
+        $updatePemesanan = PemesananCustomerModel::findOrFail($id);
+        $sisa = $updatePemesanan->total_harga - $request->total_refund;
+        $updatePemesanan->id_refund = $refund->id;
+        $updatePemesanan->penghasilan_setelah_refund = $sisa;
+        $updatePemesanan->save();
+
+
+
+        return redirect()->route('refund_.index', $id)->with('success', 'Refund berhasil diajukan');
+    }
+
+    public function update(Request $request, $id, $id_)
+    {
+
+        $refund_detail = RefundModel::findOrFail($id);
+        $request->validate([
+            'alasan' => 'required|string', // Validasi input
+            'foto' => 'nullable|image|mimes:jpeg,png,jpg,gif,svg,webp|max:20048',
+        ]);
+
+        if ($request->hasFile('foto')) {
+            // Kalau ada upload
+            $fotoPath = time() . '.' . $request->foto->extension();
+            $request->foto->storeAs('public/refund', $fotoPath);
+        } else {
+            // Kalau tidak ada upload (opsional)
+            $fotoPath = $refund_detail->foto; // pakai yang lama
+        }
+
+        $refund_detail->alasan = $request->alasan;
+        $refund_detail->foto = $fotoPath;
+        $refund_detail->save();
+
+        return redirect()->route('refund_.index', $id_)->with('success', 'Refund berhasil diupdate');
+    }
+
+    public function destroy($id)
+    {
+        $refund = RefundModel::findOrFail($id);
+        $pemesananCustomer = PemesananCustomerModel::where('id_refund', $refund->id)->first();
+        $pemesananCustomer->id_refund = NULL;
+        $pemesananCustomer->penghasilan_setelah_refund = NULL;
+        $pemesananCustomer->save();
+
+
+        if ($refund->foto && $refund->foto !== 'empty.png') {
+            $path = storage_path('app/public/public/refund/' . $refund->foto);
+            if (file_exists($path)) {
+                unlink($path);
+            }
+        }
+        $refund->delete();
+
+
+        return redirect()->route('refund.index', $refund->id_pemesanan_customer)->with('success', 'Refund berhasil dibatalkan');
+    }
+
+    public function updateStatus(Request $request)
+    {
+        $id = $request->input('id');
+        $field = $request->input('field');
+        $value = $request->input('value');
+
+        // Temukan pemesanan berdasarkan id
+        $status_refund = RefundModel::find($id);
+        // $status_refund = RefundModel::where('id', $id)
+        //     ->with(['refunded_expired'])  // Pastikan relasi dimuat
+        //     ->first();
+        $expired = PemesananCustomerModel::where('id_refund', $id)->first();
+
+        // Update berdasarkan field yang dipilih
+        if ($field == 'sudah_bayar') {
+            // Update status pelunasan
+            $status_refund->sudah_bayar = $value;
+        } elseif ($field == 'status') {
+            if ($value == 'hapus') {
+                // Hapus pemesanan
+                $status_refund->delete();
+                return response()->json(['success' => true]);
+            }
+            // Update status pemesanan
+            $status_refund->status = $value;
+            if ($value == 'diterima') {
+                $expired->expired = 'ya';
+            }
+        }
+
+        // Simpan perubahan
+        $status_refund->save();
+        $expired->save();
+
+        return response()->json(['success' => true]);
+    }
+    public function updateStatus2(Request $request)
+    {
+        $id = $request->input('id');
+        $field = $request->input('field');
+        $value = $request->input('value');
+
+        // Temukan pemesanan berdasarkan id
+        $status_refund = RefundModel::find($id);
+        // $status_refund = RefundModel::where('id', $id)
+        //     ->with(['refunded_expired'])  // Pastikan relasi dimuat
+        //     ->first();
+        $expired = PemesananCustomerModel::where('id_refund', $id)->first();
+
+        // Update berdasarkan field yang dipilih
+        if ($field == 'sudah_bayar') {
+            // Update status pelunasan
+            $status_refund->sudah_bayar = $value;
+        } elseif ($field == 'status') {
+            if ($value == 'hapus') {
+                // Hapus pemesanan
+                $status_refund->delete();
+                return response()->json(['success' => true]);
+            }
+            // Update status pemesanan
+            $status_refund->status = $value;
+            if ($value == 'diterima') {
+                $expired->expired = 'ya';
+            }
+        }
+
+        // Simpan perubahan
+        $status_refund->save();
+        $expired->save();
+
+        return response()->json(['success' => true]);
+    }
+}
+
+
+    </textarea>
+
+            <pre class="code-block collapsed">
+<code></code>
+    </pre>
+
+            <div class="code-fade"></div>
+
+            <button class="code-toggle-btn">
+                ⌄
+            </button>
+
+        </div>
+        <p>Routes => web.php :</p>
+        <div class="code-wrapper">
+
+            <button class="copy-btn">📋</button>
+
+            <textarea class="raw-code" hidden>
+ // Refund
+    Route::get('/refund/{id}/detail', [RefundController::class, 'index'])->name('refund.index');
+    Route::post('/refund/{id}/{id_}/store', [RefundController::class, 'store'])->name('refund.store');
+    // refund2
+    Route::get('/refund_/{id}/detail', [RefundController::class, 'index2'])->name('refund_.index');
+    Route::put('/refund/{id}/{id_}/update', [RefundController::class, 'update'])->name('refund.update');
+    Route::delete('/refund/{id}', [RefundController::class, 'destroy'])->name('refund.destroy');
+    // Tambahkan route untuk update status
+    Route::post('/update-refund-status', [RefundController::class, 'updateStatus'])->name('update-refund-status');
+    Route::post('/update-refund-status2', [RefundController::class, 'updateStatus2'])->name('update-refund-status2');
+
+    Route::get('/refund/{filename}', function ($filename) {
+        $path = storage_path('app/public/public/refund/' . $filename); // <-- tambahkan public/ lagi
+
+        if (!file_exists($path)) {
+            abort(404, 'Foto terkait refund tidak ditemukan: ' . $path);
+        }
+
+        return response()->file($path);
+    });
+
+    </textarea>
+
+            <pre class="code-block collapsed">
+<code></code>
+    </pre>
+
+            <div class="code-fade"></div>
+
+            <button class="code-toggle-btn">
+                ⌄
+            </button>
+
+        </div>
+
+
+
+
+
+
+        <br><br>
+
+        <h3>Fitur Payment Gateway</h3><br><br>
+        <p>1. Halaman Awal Non-Cash</p>
+        <img src="foto/pg1.png" alt="">
+        <p>2. Halaman Checkout</p>
+        <div class="horizontal-scroll">
+
+            <img src="foto/pg2.png" alt="">
+            <img src="foto/pg3.png" alt="">
+            <img src="foto/pg4.png" alt="">
+            <img src="foto/pg5.png" alt="">
+        </div>
+<br><br>
+        <p>3. Halaman Pembayaran Sukses</p>
+        <img src="foto/pg6.png" alt="">
+        <p>4. Halaman History Setelah Berhasil Pembayaran</p>
+        <img src="foto/pg7.png" alt="">
+        <p class="bold">Code nya :</p>
+        <br>
+        <p>PemesananCustomerController.php => Prosesnya :</p>
+        <div class="code-wrapper">
+
+            <button class="copy-btn">📋</button>
+
+            <textarea class="raw-code" hidden>
+public function store(Request $request)
+    {
+        // Ambil data waktu check in/out yang aktif
+        $waktu_cek = \App\Models\WaktuCekInOutModel::where('status', 'aktif')->first();
+
+        // 🔹 Ambil data user login
+        $user = Auth::user();
+
+        // 🔹 Logika isi kolom 'oleh_admin'
+        // if ($user->role === 'customer') {
+        //     $oleh_admin = 'Customer Sendiri';
+        // } elseif (in_array($user->role, ['admin', 'superadmin'])) {
+        //     $oleh_admin = 'Admin ' . $user->name;
+        // } else {
+        //     $oleh_admin = 'Sistem'; // fallback jika ada role lain tak terduga
+        // }
+        if ($user->role == 'customer') {
+            $oleh_admin = 'Customer Sendiri';
+        } elseif ($user->role == 'admin') {
+            $oleh_admin = 'Admin ' . $user->name;
+        } elseif ($user->role == 'superadmin') {
+            $oleh_admin = 'Super Admin ' . $user->name;
+        } else {
+            $oleh_admin = 'Sistem'; // fallback jika ada role lain tak terduga
+        }
+
+        // dd($request->has('bayar_cash'));
+
+        if ($request->has('bayar_cash')) {
+            $snapToken = NULL;
+        } else {
+
+            // kasih logic room booking code,, jadi kasih if,, apabila sudah ada,, maka ubah lagi!!! karena ga boleh samaa!! jadi cek dlu sebelum nantinya di create di bawah!!!
+            $roomBookingCode = PemesananCustomerModel::generateRoomBookingCode();
+
+            $transaksi = PemesananCustomerModel::create([
+                // tambah disini room booking code nya
+                'room_booking_code' => $roomBookingCode,
+                'sudah_bayar' => $request->sudah_bayar,
+                'metode_pembayaran' => $request->has('bayar_cash') ? 'cash' : NULL,
+                'id_user'     => Auth::user()->id,
+                'id_tipe_kamar' => $request->id_tipe_kamar,
+                'id_detail_jenis_bed_tipe_kamar' => $request->id_detail_jenis_bed_tipe_kamar,
+                'id_waktu_cek_in_out' =>  $waktu_cek->id ?? abort(400, 'Data waktu cek in/out tidak ditemukan'),
+
+                // Logika untuk name, email, phone
+                'name'  => $request->has('untuk_diri_sendiri') ? null : $request->name,
+                'email' => $request->has('untuk_diri_sendiri') ? null : $request->email,
+                'phone' => $request->has('untuk_diri_sendiri') ? null : $request->phone,
+
+                'mulai' => $request->mulai,
+                'berakhir' => $request->berakhir,
+                'total_hari' => $request->total_hari,
+                'total_harga' => $request->total_harga,
+                'status' => 'menunggu',   // otomatis isi dengan "menunggu"
+                'expired' => 'tidak',     // otomatis isi dengan "tidak"
+
+                'oleh_admin' => $oleh_admin,
+            ]);
+            // Set your Merchant Server Key
+            \Midtrans\Config::$serverKey = config('midtrans.serverKey');
+            // Set to Development/Sandbox Environment (default). Set to true for Production Environment (accept real transaction).
+            \Midtrans\Config::$isProduction = false;
+            // Set sanitization on (default)
+            \Midtrans\Config::$isSanitized = true;
+            // Set 3DS transaction for credit card to true
+            \Midtrans\Config::$is3ds = true;
+
+            $params = array(
+                'transaction_details' => array(
+                    'order_id' => rand(),
+                    'gross_amount' => $request->total_harga,
+                    // $request->total_harga
+                ),
+                'customer_details' => array(
+                    'first_name' => $user->name,
+                    'email' => $user->email,
+                ),
+
+            );
+
+            $snapToken = \Midtrans\Snap::getSnapToken($params);
+
+            $transaksi->snap_token = $snapToken;
+            $transaksi->save();
+            return redirect()->route('pemesanan.checkout', $transaksi->id);
+        }
+
+        // kasih logic room booking code,, jadi kasih if,, apabila sudah ada,, maka ubah lagi!!! karena ga boleh samaa!! jadi cek dlu sebelum nantinya di create di bawah!!!
+        $roomBookingCode = PemesananCustomerModel::generateRoomBookingCode();
+
+        PemesananCustomerModel::create([
+            // tambah disini room booking code nya
+            'room_booking_code' => $roomBookingCode,
+            'sudah_bayar' => $request->sudah_bayar,
+            'snap_token' => $snapToken,
+            'metode_pembayaran' => $request->has('bayar_cash') ? 'cash' : NULL,
+            'id_user'     => Auth::user()->id,
+            'id_tipe_kamar' => $request->id_tipe_kamar,
+            'id_detail_jenis_bed_tipe_kamar' => $request->id_detail_jenis_bed_tipe_kamar,
+            'id_waktu_cek_in_out' =>  $waktu_cek->id ?? abort(400, 'Data waktu cek in/out tidak ditemukan'),
+
+            // Logika untuk name, email, phone
+            'name'  => $request->has('untuk_diri_sendiri') ? null : $request->name,
+            'email' => $request->has('untuk_diri_sendiri') ? null : $request->email,
+            'phone' => $request->has('untuk_diri_sendiri') ? null : $request->phone,
+
+            'mulai' => $request->mulai,
+            'berakhir' => $request->berakhir,
+            'total_hari' => $request->total_hari,
+            'total_harga' => $request->total_harga,
+            'status' => 'menunggu',   // otomatis isi dengan "menunggu"
+            'expired' => 'tidak',     // otomatis isi dengan "tidak"
+
+            'oleh_admin' => $oleh_admin,
+        ]);
+
+        if ($request->has('bayar_cash')) {
+            return redirect()
+                ->route('pemesanan_customer.index')
+                ->with('success', 'Pemesanan berhasil disimpan. Segera Bayar Cash Secepatnya Ke Resepsionis Untuk Mendapatkan Kamar Anda.');
+        } else {
+            return redirect()
+                ->route('pemesanan_customer.index')
+                ->with('success', 'Pemesanan berhasil disimpan.');
+        }
+    }
+
+    <!-- =============================================================== -->
+
+    public function checkout($transaksi)
+    {
+        // $products = config('products');
+        // $product = collect($products)->firstWhere('id', $transaction->product_id);
+
+        $transaksi_ = PemesananCustomerModel::where('id', $transaksi)->first();
+        // dd($transaksi_);
+        $tipe_kamar = TipeKamarModel::where('id', $transaksi_->id_tipe_kamar)->first();
+        $snap_token = $transaksi_->snap_token;
+
+        return view('pemesanan_customer.checkout', compact('transaksi_', 'tipe_kamar', 'snap_token'));
+    }
+
+        <!-- =============================================================== -->
+    
+    public function success($transaction, $payment_type, $biller_code)
+    {
+        // Ambil transaksi berdasarkan ID
+        $transaksi_ = PemesananCustomerModel::where('id', $transaction)->first();
+
+        // Update status dan metode pembayaran
+        $transaksi_->sudah_bayar = 'sudah';
+
+        // Cek jenis pembayaran
+        $paymentType = $payment_type; // Mendapatkan payment_type dari parameter
+
+        // Jika payment_type adalah echannel, tentukan secara spesifik
+        if ($paymentType === 'echannel') {
+            // Cek biller_code dan tentukan metode pembayaran yang lebih spesifik
+            switch ($biller_code) {
+                case '70012':
+                    // Mandiri Virtual Account
+                    $transaksi_->metode_pembayaran = 'Mandiri Virtual Account';
+                    break;
+                case '70013':
+                    // BCA Virtual Account
+                    $transaksi_->metode_pembayaran = 'BCA Virtual Account';
+                    break;
+                case '70014':
+                    // BNI Virtual Account
+                    $transaksi_->metode_pembayaran = 'BNI Virtual Account';
+                    break;
+                case '70015':
+                    // BTN Virtual Account
+                    $transaksi_->metode_pembayaran = 'BTN Virtual Account';
+                    break;
+                case '70016':
+                    // Bank Danamon Virtual Account
+                    $transaksi_->metode_pembayaran = 'Bank Danamon Virtual Account';
+                    break;
+                default:
+                    // Jika tidak dikenali, gunakan 'Echannel' sebagai fallback
+                    $transaksi_->metode_pembayaran = 'Echannel';
+                    break;
+            }
+        }
+        // Cek untuk payment_type 'cstore'
+        elseif ($paymentType === 'cstore') {
+            // Tentukan metode pembayaran yang lebih spesifik untuk 'cstore'
+            if ($biller_code == '71111') {
+                // Misal '71111' adalah untuk Alfamart (atau kode lain yang sesuai)
+                $transaksi_->metode_pembayaran = 'Alfamart';
+            } elseif ($biller_code == '71112') {
+                // Misal '71112' adalah untuk Indomaret
+                $transaksi_->metode_pembayaran = 'Indomaret';
+            } else {
+                // Fallback untuk cstore jika biller_code tidak dikenali
+                $transaksi_->metode_pembayaran = 'Cstore';
+            }
+        }
+        // Cek untuk metode pembayaran lain
+        elseif ($paymentType === 'credit_card') {
+            // Jika pembayaran menggunakan kartu kredit
+            $transaksi_->metode_pembayaran = 'Credit Card';
+        } elseif ($paymentType === 'gopay') {
+            // Jika pembayaran menggunakan Gopay
+            $transaksi_->metode_pembayaran = 'Gopay';
+        } else {
+            // Jika payment_type sudah diketahui selain echannel, simpan langsung
+            $transaksi_->metode_pembayaran = ucfirst($paymentType);
+        }
+        // $transaksi_->metode_pembayaran = $payment_type;
+
+        $transaksi_->save();
+
+        // Tampilkan halaman success
+        return view('pemesanan_customer.success', compact('transaksi_'));
+    }
+
+        <!-- =============================================================== -->
+    
+    // Method untuk menangani log pembayaran
+    public function logPayment(Request $request)
+    {
+        $transaksiId = $request->input('transaksi_id');
+        $paymentType = $request->input('payment_type');
+        $result = $request->input('result');
+
+        // Simpan data ke log
+        FacadesLog::info('Payment Info:', [
+            'Transaksi ID' => $transaksiId,
+            'Payment Type' => $paymentType,
+            'Result' => $result
+        ]);
+
+        return response()->json(['success' => true]);
+    }
+    
+    </textarea>
+
+            <pre class="code-block collapsed">
+<code></code>
+    </pre>
+
+            <div class="code-fade"></div>
+
+            <button class="code-toggle-btn">
+                ⌄
+            </button>
+
+        </div>
+        <br><br>
+        <p>View inti -> Folder pemesanan_customer -> checkout.blade.php :</p>
+        <div class="code-wrapper">
+
+            <button class="copy-btn">📋</button>
+
+            <textarea class="raw-code" hidden>
+                @extends('layouts.app')
+
+@section('title', 'Checkout')
+
+@section('content')
+    <div class="d-flex justify-content-center">
+        <div class="card">
+            <div class="card-body text-center d-flex flex-column justify-content-center align-items-center">
+                <p>Anda akan melakukan pemesanan kamar <strong>{{ $tipe_kamar->nama }}</strong> dengan harga</p>
+                <strong>Rp {{ number_format($transaksi_->total_harga, 0, ',', '.') }}</strong>
+                <button type="button" class="btn btn-primary mt-3" id="pay-button">
+                    Bayar Sekarang
+                </button>
+            </div>
+        </div>
+    </div>
+@endsection
+@section('scripts')
+    <script src="https://app.sandbox.midtrans.com/snap/snap.js" data-client-key="{{ env('MIDTRANS_CLIENT_KEY') }}"></script>
+
+    <script type="text/javascript">
+        document.getElementById('pay-button').onclick = function () {
+            // SnapToken yang diperoleh dari langkah sebelumnya
+            snap.pay('<?= $snap_token ?>', {
+
+                // Fungsi onSuccess
+                // Optional
+                onSuccess: function (result) {
+                    // console.log(result);
+
+                    // Menangkap metode pembayaran yang dipilih
+                    var paymentType = result.payment_type; // Ini akan berisi nilai seperti 'qris', 'credit_card', dll.
+                    // Pastikan $transaksi_->id diteruskan ke dalam JavaScript
+                    var transaksiId = {{ $transaksi_-> id
+                }
+            };
+
+            var billerCode = result.biller_code;  // Mendapatkan kode biller jika ada (misal untuk Mandiri)
+
+            // console.log('Payment Type: ', paymentType); // Cek nilai payment_type
+
+            // Kirimkan data ke Laravel untuk disimpan di log
+            // fetch('/log-payment', {
+            //     method: 'POST',
+            //     headers: {
+            //         'Content-Type': 'application/json',
+            //         'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content')
+            //     },
+            //     body: JSON.stringify({
+            //         transaksi_id: transaksiId,
+            //         payment_type: paymentType,
+            //         result: result // Anda bisa menambahkan data lain yang ingin disimpan
+            //     })
+            // })
+            // .then(response => response.json())
+            // .then(data => {
+            //     if (data.success) {
+            //         console.log('Data berhasil disimpan di log Laravel!');
+            //     } else {
+            //         console.log('Gagal menyimpan data di log Laravel');
+            //     }
+            // })
+            // .catch(error => {
+            //     console.error('Error saat mengirim data ke Laravel:', error);
+            // });
+
+            // Membuat URL dinamis menggunakan JavaScript
+            var url = '{{ route('checkout-success', ['transaction' => '__TRANSACTION_ID__', 'payment_type' => '__PAYMENT_TYPE__', 'biller_code' => '__BILLER_CODE__']) }}';
+            url = url.replace('__TRANSACTION_ID__', transaksiId); // Ganti dengan transaksiId yang diteruskan ke JavaScript
+            url = url.replace('__PAYMENT_TYPE__', paymentType); // Ganti dengan payment_type yang didapat dari result
+            url = url.replace('__BILLER_CODE__', billerCode); // Kirim biller_code untuk validasi
+
+            // Arahkan ke halaman success dengan menambahkan metode pembayaran ke URL
+            window.location.href = url;
+        },
+            // Optional
+            onPending: function(result) {
+                /* Anda bisa menambahkan logika custom di sini */
+                document.getElementById('result-json').innerHTML += JSON.stringify(result, null, 2);
+            },
+        // Optional
+        onError: function(result) {
+            /* Menangani error */
+            document.getElementById('result-json').innerHTML += JSON.stringify(result, null, 2);
+        }
+            });
+        };
+    </script>
+@endsection
+
+
+    </textarea>
+
+            <pre class="code-block collapsed">
+<code></code>
+    </pre>
+
+            <div class="code-fade"></div>
+
+            <button class="code-toggle-btn">
+                ⌄
+            </button>
+
+        </div>
+        <br><br>
+        <h3>Manajemen Kamar oleh Admin / Super Admin</h3>
+        <div class="horizontal-scroll">
+            <img src="foto/manaj1.png" alt="">
+            <img src="foto/manaj2.png" alt="">
+            <img src="foto/manaj3.png" alt="">
+            <img src="foto/manaj4.png" alt="">
+            <img src="foto/manaj5.png" alt="">
+            <img src="foto/manaj6.png" alt="">
+            <img src="foto/manaj7.png" alt="">
+            <img src="foto/manaj8.png" alt="">
+            <img src="foto/manaj9.png" alt="">
+            <img src="foto/manaj10.png" alt="">
+            <img src="foto/manaj11.png" alt="">
+        </div>
+
+        <br><br>
+        <p class="bold">Code nya (Salah satu crud dari manajemen kamar di atas => Daftar Ruangan) :</p>
+        <br>
+        <p>TipeKamarController.php :</p>
+        <div class="code-wrapper">
+
+            <button class="copy-btn">📋</button>
+
+            <textarea class="raw-code" hidden>
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\FasilitasModel;
+use App\Models\JenisBedModel;
+use App\Models\TipeKamarModel;
+use App\Models\TipeModel;
+use Illuminate\Http\Request;
+
+class TipeKamarController extends Controller
+{
+    public function index()
+    {
+        // Ambil semua tipe kamar beserta relasi tipe dan fasilitas
+        $tipe_kamar_s = TipeKamarModel::with([
+            'tipe',
+            'detailFasilitas.fasilitas',
+            'detailJenisBed.jenisBed'
+        ])->get();
+
+        return view('tipe_kamar.index', compact('tipe_kamar_s'));
+    }
+
+    public function create()
+    {
+        $fasilitas = \App\Models\FasilitasModel::all();
+        $jenis_bed = \App\Models\JenisBedModel::all();
+        $tipe      = \App\Models\TipeModel::all();
+
+        return view('tipe_kamar.create', compact('fasilitas', 'jenis_bed', 'tipe'));
+    }
+
+    public function store(Request $request)
+    {
+        // hapus titik pemisah ribuan
+        $request->merge([
+            'harga_per_hari' => str_replace('.', '', $request->harga_per_hari),
+        ]);
+
+        $request->validate([
+            'nama_ruangan'          => 'required|string|max:255',
+            'deskripsi'     => 'nullable|string',
+            'harga_per_hari' => 'required|integer',
+            'id_tipe'       => 'required|integer',
+            'wifi'          => 'required|in:Ya,Tidak',
+            'maks_orang'    => 'required|integer|min:1',
+            'total_unit'    => 'required|integer|min:1',
+            'foto'          => 'nullable|image|mimes:jpeg,png,jpg,gif,svg,webp|max:20048',
+
+            // Wajib minimal 1 fasilitas
+            'fasilitas'         => 'required|array|min:1',
+            'fasilitas.*'       => 'integer',
+        ]);
+
+        // Validasi manual: minimal 1 jenis bed dipilih
+        $bedDipilih = collect($request->jenis_bed)->filter(function ($item) {
+            return isset($item['checked']);
+        });
+
+        if ($bedDipilih->count() < 1) {
+            return back()
+                ->withErrors(['jenis_bed' => 'Minimal satu jenis bed harus dipilih'])
+                ->withInput();
+        }
+
+        // upload foto
+        if ($request->hasFile('foto')) {
+            $fotoPath = time() . '.' . $request->foto->extension();
+            $request->foto->storeAs('public/tipe_kamar', $fotoPath);
+        } else {
+            $fotoPath = 'empty.png';
+        }
+
+        // simpan tipe kamar
+        $tipeKamar = \App\Models\TipeKamarModel::create([
+            'nama'          => $request->nama_ruangan,
+            'deskripsi'     => $request->deskripsi,
+            'harga_per_hari' => str_replace('.', '', $request->harga_per_hari), // kalau diformat ribuan
+            'id_tipe'       => $request->id_tipe,
+            'wifi'          => $request->wifi,
+            'maks_orang'    => $request->maks_orang,
+            'total_unit'    => $request->total_unit,
+            'total_unit_tersedia'    => $request->total_unit,
+            'foto'          => $fotoPath,
+        ]);
+
+        // simpan fasilitas yg dipilih
+        if ($request->filled('fasilitas')) {
+            foreach ($request->fasilitas as $idFas) {
+                \App\Models\DetailFasilitasTipeKamarModel::create([
+                    'id_tipe_kamar' => $tipeKamar->id,
+                    'id_fasilitas'  => $idFas,
+                ]);
+            }
+        }
+
+        // simpan jenis bed + uang tambahan
+        if ($request->filled('jenis_bed')) {
+            foreach ($request->jenis_bed as $idBed => $data) {
+                if (isset($data['checked'])) {
+                    \App\Models\DetailJenisBedTipeKamarModel::create([
+                        'id_tipe_kamar'   => $tipeKamar->id,
+                        'id_jenis_bed'    => $idBed,
+                        'uang_tambahan'   => $data['uang_tambahan'] ?? 0,
+                    ]);
+                }
+            }
+        }
+
+        return redirect()->route('tipe_kamar.index')->with('success', 'Ruangan berhasil ditambahkan');
+    }
+
+    public function edit($id)
+    {
+        $tipe_kamar_s = TipeKamarModel::with(['fasilitas', 'jenisBed'])->findOrFail($id);
+
+        // Data master untuk dropdown / checkbox
+        $tipe = TipeModel::all();
+        $fasilitas = FasilitasModel::all();
+        $jenis_bed = JenisBedModel::all();
+
+        return view('tipe_kamar.edit', compact('tipe_kamar_s', 'tipe', 'fasilitas', 'jenis_bed'));
+    }
+
+
+    public function update(Request $request, $id)
+    {
+        $tipeKamar = \App\Models\TipeKamarModel::findOrFail($id);
+
+        // hapus titik pemisah ribuan
+        $request->merge([
+            'harga_per_hari' => str_replace('.', '', $request->harga_per_hari),
+        ]);
+
+        $request->validate([
+            'nama_ruangan'   => 'required|string|max:255',
+            'deskripsi'      => 'nullable|string',
+            'harga_per_hari' => 'required|integer',
+            'id_tipe'        => 'required|integer',
+            'wifi'           => 'required|in:Ya,Tidak',
+            'maks_orang'     => 'required|integer|min:1',
+            'total_unit'     => 'required|integer|min:1',
+            'total_unit_tersedia'     => 'required|integer|min:0',
+            'foto'           => 'nullable|image|mimes:jpeg,png,jpg,gif,svg,webp|max:20048',
+
+            // Wajib minimal 1 fasilitas
+            'fasilitas'         => 'required|array|min:1',
+            'fasilitas.*'       => 'integer',
+        ]);
+
+        // Validasi manual: minimal 1 jenis bed dipilih
+        $bedDipilih = collect($request->jenis_bed)->filter(function ($item) {
+            return isset($item['checked']);
+        });
+
+        if ($bedDipilih->count() < 1) {
+            return back()
+                ->withErrors(['jenis_bed' => 'Minimal satu jenis bed harus dipilih'])
+                ->withInput();
+        }
+
+        if ($request->total_unit_tersedia > $request->total_unit) {
+            return redirect()->back()
+                ->withInput()
+                ->withErrors(['total_unit_tersedia' => 'Total Unit yang Tersedia Tidak Boleh Melebihi Total Unit yang Ada.']);
+        }
+
+        // upload foto baru (kalau ada)
+        if ($request->hasFile('foto')) {
+            $fotoPath = time() . '.' . $request->foto->extension();
+            $request->foto->storeAs('public/tipe_kamar', $fotoPath);
+        } else {
+            $fotoPath = $tipeKamar->foto; // tetap pakai foto lama
+        }
+
+        // update tipe kamar
+        $tipeKamar->update([
+            'nama'          => $request->nama_ruangan,
+            'deskripsi'     => $request->deskripsi,
+            'harga_per_hari' => str_replace('.', '', $request->harga_per_hari),
+            'id_tipe'       => $request->id_tipe,
+            'wifi'          => $request->wifi,
+            'maks_orang'    => $request->maks_orang,
+            'total_unit'    => $request->total_unit,
+            'total_unit_tersedia'    => $request->total_unit_tersedia,
+            'foto'          => $fotoPath,
+        ]);
+
+        // -------- Update Fasilitas --------
+        \App\Models\DetailFasilitasTipeKamarModel::where('id_tipe_kamar', $tipeKamar->id)->delete();
+
+        if ($request->filled('fasilitas')) {
+            foreach ($request->fasilitas as $idFas) {
+                \App\Models\DetailFasilitasTipeKamarModel::create([
+                    'id_tipe_kamar' => $tipeKamar->id,
+                    'id_fasilitas'  => $idFas,
+                ]);
+            }
+        }
+
+        // -------- Update Jenis Bed --------
+        \App\Models\DetailJenisBedTipeKamarModel::where('id_tipe_kamar', $tipeKamar->id)->delete();
+
+        if ($request->filled('jenis_bed')) {
+            foreach ($request->jenis_bed as $idBed => $data) {
+                if (isset($data['checked'])) {
+                    \App\Models\DetailJenisBedTipeKamarModel::create([
+                        'id_tipe_kamar' => $tipeKamar->id,
+                        'id_jenis_bed'  => $idBed,
+                        'uang_tambahan' => $data['uang_tambahan'] ?? 0,
+                    ]);
+                }
+            }
+        }
+
+        return redirect()->route('tipe_kamar.index')->with('success', 'Tipe Kamar berhasil diperbarui');
+    }
+
+    public function destroy($id)
+    {
+        $tipe_kamar = TipeKamarModel::findOrFail($id);
+
+        // hapus detail fasilitas
+        \App\Models\DetailFasilitasTipeKamarModel::where('id_tipe_kamar', $tipe_kamar->id)->delete();
+
+        // hapus detail jenis bed
+        \App\Models\DetailJenisBedTipeKamarModel::where('id_tipe_kamar', $tipe_kamar->id)->delete();
+
+        // hapus foto kalau bukan default
+        if ($tipe_kamar->foto && $tipe_kamar->foto !== 'empty.png') {
+            $path = storage_path('app/public/public/tipe_kamar/' . $tipe_kamar->foto);
+            if (file_exists($path)) {
+                unlink($path);
+            }
+        }
+
+        // hapus tipe kamar
+        $tipe_kamar->delete();
+
+        return redirect()->route('tipe_kamar.index')->with('success', 'Tipe Kamar berhasil dihapus');
+    }
+}
+
+    
+    </textarea>
+
+            <pre class="code-block collapsed">
+<code></code>
+    </pre>
+
+            <div class="code-fade"></div>
+
+            <button class="code-toggle-btn">
+                ⌄
+            </button>
+
+        </div>
+        <br>
+        <p>TipeKamarModel.php :</p>
+        <div class="code-wrapper">
+
+            <button class="copy-btn">📋</button>
+
+            <textarea class="raw-code" hidden>
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+class TipeKamarModel extends Model
+{
+    protected $table = 'tipe_kamar';
+
+    protected $fillable = [
+        'nama',
+        'deskripsi',
+        'harga_per_hari',
+        'id_tipe',
+        'wifi',
+        'maks_orang',
+        'total_unit',
+        'total_unit_tersedia',
+        'foto',
+    ];
+
+    // Relasi ke tabel tipe (1 tipe kamar punya 1 tipe)
+    public function tipe()
+    {
+        return $this->belongsTo(TipeModel::class, 'id_tipe', 'id');
+    }
+
+
+    // Relasi ke detail fasilitas tipe kamar (1 tipe kamar bisa punya banyak fasilitas)
+    public function detailFasilitas()
+    {
+        return $this->hasMany(DetailFasilitasTipeKamarModel::class, 'id_tipe_kamar', 'id');
+    }
+
+    public function fasilitas()
+    {
+        return $this->belongsToMany(FasilitasModel::class, 'detail_fasilitas_tipe_kamar', 'id_tipe_kamar', 'id_fasilitas');
+    }
+
+    public function detailJenisBed()
+    {
+        return $this->hasMany(DetailJenisBedTipeKamarModel::class, 'id_tipe_kamar', 'id');
+    }
+
+    public function jenisBed()
+    {
+        return $this->belongsToMany(
+            JenisBedModel::class,
+            'detail_jenis_bed_tipe_kamar', // nama pivot table
+            'id_tipe_kamar',              // foreign key di pivot
+            'id_jenis_bed'                // foreign key ke JenisBed
+        )->withPivot('uang_tambahan');   // biar bisa akses uang_tambahan
+    }
+}
+
+
+    
+    </textarea>
+
+            <pre class="code-block collapsed">
+<code></code>
+    </pre>
+
+            <div class="code-fade"></div>
+
+            <button class="code-toggle-btn">
+                ⌄
+            </button>
+
+        </div>
+        <p>view => tipe_kamar => create.blade.php :</p>
+        <div class="code-wrapper">
+
+            <button class="copy-btn">📋</button>
+
+            <script type="text/plain" class="raw-code">
+
+{{-- menu/create --}}
+@extends('layouts.app')
+
+@section('title', 'Tambah Ruangan')
+
+@section('content')
+
+    <form id="formRuangan" method="POST" action="{{ route('tipe_kamar.store') }}" enctype="multipart/form-data">
+
+        @csrf
+
+        <div class="form-group">
+            <label for="nama_ruangan" class="form-label">Nama Ruangan</label>
+            <input type="text" name="nama_ruangan" id="nama_ruangan" class="form-control" required>
+            @error('nama_ruangan')
+                <small class="text-danger">{{ $message }}</small>
+            @enderror
+        </div>
+
+        <div class="form-group">
+            <label for="deskripsi" class="form-label">Deskripsi</label>
+            <textarea name="deskripsi" id="deskripsi" class="form-control" rows="4"></textarea>
+            @error('deskripsi')
+                <small class="text-danger">{{ $message }}</small>
+            @enderror
+        </div>
+
+        {{-- Harga Per Hari --}}
+        <div class="mb-3">
+            <label for="harga_per_hari" class="form-label">Harga Per Hari</label>
+            <input required type="text" class="form-control" id="harga_per_hari" name="harga_per_hari" placeholder="0">
+            @error('harga_per_hari')
+                <small class="text-danger">{{ $message }}</small>
+            @enderror
+        </div>
+
+
+        {{-- Dropdown Tipe --}}
+        <div class="mb-3">
+            <label for="id_tipe" class="form-label">Tipe</label>
+            <select class="form-control" id="id_tipe" name="id_tipe" required>
+                <option value="">-- Pilih Tipe --</option>
+                @foreach ($tipe as $t)
+                    <option value="{{ $t->id }}">{{ ucfirst($t->nama) }}</option>
+                @endforeach
+            </select>
+        </div>
+
+        {{-- Fasilitas --}}
+        <div class="form-group mt-4">
+            <label class="form-label">Fasilitas</label>
+            <div class="row">
+                @foreach ($fasilitas as $fas)
+                    <div class="col-md-4">
+                        <div class="form-check">
+                            <input class="form-check-input fasilitas-checkbox" type="checkbox" name="fasilitas[]"
+                                value="{{ $fas->id }}" id="fasilitas_{{ $fas->id }}">
+                            <label class="form-check-label" for="fasilitas_{{ $fas->id }}">
+                                {{ $fas->nama }}
+                            </label>
+                        </div>
+                    </div>
+                @endforeach
+            </div>
+        </div>
+
+        {{-- Jenis Bed --}}
+        <div class="form-group mt-4">
+            <label class="form-label">Jenis Bed & Harga Tambahan</label>
+            <div id="jenis-bed-container">
+                @foreach ($jenis_bed as $bed)
+                    <div class="row align-items-center mb-2">
+                        <div class="col-md-4">
+                            <div class="form-check">
+                                <input class="form-check-input bed-checkbox" type="checkbox" id="bed_{{ $bed->id }}"
+                                    data-id="{{ $bed->id }}" name="jenis_bed[{{ $bed->id }}][checked]"
+                                    value="1">
+                                <label class="form-check-label" for="bed_{{ $bed->id }}">
+                                    {{ $bed->nama }}
+                                </label>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <input type="number" class="form-control uang-tambahan d-none"
+                                name="jenis_bed[{{ $bed->id }}][uang_tambahan]" placeholder="Masukkan harga tambahan">
+                        </div>
+                    </div>
+                @endforeach
+            </div>
+        </div>
+        {{-- Dropdown WiFi --}}
+        <div class="mb-3">
+            <label for="wifi" class="form-label">WiFi</label>
+            <select class="form-control" id="wifi" name="wifi">
+                <option value="Ya">Ya</option>
+                <option value="Tidak">Tidak</option>
+            </select>
+        </div>
+
+        {{-- Maksimal Orang --}}
+        <div class="mb-3">
+            <label for="maks_orang" class="form-label">Maksimal Orang</label>
+            <input required type="number" class="form-control" id="maks_orang" name="maks_orang" min="1">
+        </div>
+
+        {{-- Total Unit --}}
+        <div class="mb-3">
+            <label for="total_unit" class="form-label">Total Unit</label>
+            <input required type="number" class="form-control" id="total_unit" name="total_unit" min="1">
+        </div>
+
+        {{-- Foto --}}
+        <div class="form-group">
+            <label for="foto" class="form-label">Foto</label>
+
+            <input required type="file" name="foto" id="foto" class="form-control" accept="image/*">
+
+            @error('foto')
+                <small class="text-danger">{{ $message }}</small>
+            @enderror
+        </div>
+
+        <div class="mt-3">
+            <button type="submit" class="btn btn-primary">
+                <span>💾</span> Simpan Ruangan
+            </button>
+            <a href="{{ route('tipe_kamar.index') }}" class="btn btn-secondary ms-2">
+                <span>❌</span> Batal
+            </a>
+        </div>
+
+
+
+        <script>
+            document.querySelectorAll('.bed-checkbox').forEach(cb => {
+                cb.addEventListener('change', function() {
+                    let inputHarga = this.closest('.row').querySelector('.uang-tambahan');
+                    if (this.checked) {
+                        inputHarga.classList.remove('d-none');
+                        inputHarga.required = true;
+                    } else {
+                        inputHarga.classList.add('d-none');
+                        inputHarga.required = false;
+                        inputHarga.value = '';
+                    }
+                });
+            });
+    </form>
+@endsection
+
+<script>
+    document.getElementById('harga_per_hari').addEventListener('input', function(e) {
+        let value = e.target.value.replace(/\D/g, ''); // hapus non-angka
+        if (value) {
+            e.target.value = new Intl.NumberFormat('id-ID').format(value);
+        } else {
+            e.target.value = '';
+        }
+    });
+<script>
+    document.addEventListener("DOMContentLoaded", function() {
+
+        const form = document.getElementById("formRuangan");
+
+        form.addEventListener("submit", function(event) {
+
+            // cek fasilitas minimal 1
+            const fasilitasChecked = document.querySelectorAll(".fasilitas-checkbox:checked").length;
+            if (fasilitasChecked < 1) {
+                alert("Minimal 1 fasilitas harus dipilih!");
+                event.preventDefault();
+                return;
+            }
+
+            // cek jenis bed minimal 1
+            const bedChecked = document.querySelectorAll(".bed-checkbox:checked").length;
+            if (bedChecked < 1) {
+                alert("Minimal 1 jenis bed harus dipilih!");
+                event.preventDefault();
+                return;
+            }
+        });
+
+    });
+</script>
+
+
+            </script>
+            <pre class="code-block collapsed">
+<code></code>
+    </pre>
+
+            <div class="code-fade"></div>
+
+            <button class="code-toggle-btn">
+                ⌄
+            </button>
+
+        </div>
+        <p>Routes => web.php :</p>
+        <div class="code-wrapper">
+
+            <button class="copy-btn">📋</button>
+
+            <script type="text/plain" class="raw-code">
+
+        Route::get('/tipe_kamar', [TipeKamarController::class, 'index'])->name('tipe_kamar.index');
+    Route::get('/tipe_kamar/create', [TipeKamarController::class, 'create'])->name('tipe_kamar.create');
+    Route::post('/tipe_kamar', [TipeKamarController::class, 'store'])->name('tipe_kamar.store');
+    Route::get('/tipe_kamar/{id}/edit', [TipeKamarController::class, 'edit'])->name('tipe_kamar.edit');
+    Route::put('/tipe_kamar/{id}', [TipeKamarController::class, 'update'])->name('tipe_kamar.update');
+    Route::delete('/tipe_kamar/{id}', [TipeKamarController::class, 'destroy'])->name('tipe_kamar.destroy');
+    Route::get('/tipe_kamar/{filename}', function ($filename) {
+        $path = storage_path('app/public/public/tipe_kamar/' . $filename); // <-- tambahkan public/ lagi
+
+        if (!file_exists($path)) {
+            abort(404, 'Foto Tipe Kamar Tidak ditemukan: ' . $path);
+        }
+
+        return response()->file($path);
+    });
+    
+            </script>
+            <pre class="code-block collapsed">
+<code></code>
+    </pre>
+
+            <div class="code-fade"></div>
+
+            <button class="code-toggle-btn">
+                ⌄
+            </button>
+
+        </div>
+        <!-- ========================================================= -->
+        <!-- ========================================================= -->
+        <!-- ========================================================= -->
+        <br><br>
+        <!-- Tombol kembali -->
+        <a href="../../index.html" class="btn back-btn">← Kembali ke Home</a>
+    </section>
+
+    <script src="script.js"></script>
+
+    <!-- Footer -->
+    <footer>
+        <p>&copy; 2026 Fajar Sidik. All Rights Reserved.</p>
+    </footer>
+
+</body>
+
+</html>
